@@ -47,7 +47,7 @@ describe("priorities", () => {
 
     const res = await request(app).get("/api/priorities");
     expect(res.body[0].missedPromise).toBe(true);
-    expect(res.body[0].reason).toMatch(/missed a promised payment/);
+    expect(res.body[0].reason).toMatch(/broke a promise/);
   });
 
   it("does not treat an invoice as overdue on its due date", async () => {

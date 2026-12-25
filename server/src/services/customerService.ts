@@ -1,6 +1,7 @@
 import { Customer } from "../models/Customer.js";
 import { Invoice } from "../models/Invoice.js";
 import { Followup } from "../models/Followup.js";
+import { daysOverdueOf } from "./ranking.js";
 import { AppError } from "../middleware/errors.js";
 import type { CreateCustomerInput, UpdateCustomerInput } from "../validators/customer.js";
 
@@ -8,7 +9,16 @@ export async function listCustomers(search?: string) {
   const filter = search
     ? { $or: [{ name: new RegExp(escapeRegex(search), "i") }, { phone: new RegExp(escapeRegex(search), "i") }] }
     : {};
-  return Customer.find(filter).sort({ name: 1 }).lean();
+  const customers = await Customer.find(filter).sort({ name: 1 }).lean();
+  const open = await Invoice.find({ customerId: { $in: customers.map((c) => c._id) }, balance: { $gt: 0 } }).lean();
+  return customers.map((customer) => {
+    const own = open.filter((i) => i.customerId.equals(customer._id));
+    return {
+      ...customer,
+      outstanding: own.reduce((sum, i) => sum + i.balance, 0),
+      overdue: own.filter((i) => daysOverdueOf(i.dueDate) > 0).reduce((sum, i) => sum + i.balance, 0),
+    };
+  });
 }
 
 export async function getCustomer(id: string) {

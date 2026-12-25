@@ -1,10 +1,14 @@
 import { Schema, model, Types } from "mongoose";
 import { daysOverdueOf } from "../services/ranking.js";
 
+export const PAYMENT_MODES = ["cash", "upi", "bank", "cheque"] as const;
+export type PaymentMode = (typeof PAYMENT_MODES)[number];
+
 export interface PaymentSub {
   _id: Types.ObjectId;
   amount: number;
   paidAt: Date;
+  mode: PaymentMode;
 }
 
 export type InvoiceStatus = "open" | "partial" | "paid" | "overdue";
@@ -25,6 +29,7 @@ const paymentSchema = new Schema<PaymentSub>(
   {
     amount: { type: Number, required: true, min: 1 },
     paidAt: { type: Date, required: true, default: () => new Date() },
+    mode: { type: String, enum: PAYMENT_MODES, default: "cash" },
   },
   { _id: true }
 );

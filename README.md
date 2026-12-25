@@ -1,126 +1,108 @@
 # CollectDesk
 
-A small collections tracker for a distributor selling on credit. It answers one
-question: **whom should I call today, and why?**
+Collections tracker for a distributor who sells on credit. It answers the
+question asked every morning: **whom should I call today, and why?**
 
-This is a fresh MERN build. The problem comes from my earlier product case
-study, Udhaar Ledger, on collections for small distributors.
+The problem comes from my earlier product case study, Udhaar Ledger, on
+collections for small distributors.
 
-![Call today list](docs/call-today.png)
+![Overview](docs/overview.png)
 
-![Customer page with invoices and follow-ups](docs/customer.png)
+## What it does
 
-## Features
+- **Overview:** outstanding and overdue money, ageing buckets, six months of
+  collections, broken promises, recent payments.
+- **Call today:** overdue customers ranked, each with the reason and the maths
+  behind the rank. Filter by area to plan a route. Call, open a ready-written
+  WhatsApp reminder, or log the call from the card.
+- **Promise tracking:** a logged call records the promised date and, optionally,
+  the amount. Payments then mark it kept, broken or pending. Customers with a
+  live promise drop below those who need a call now.
+- **Credit control:** an invoice that would exceed a credit limit is blocked
+  unless you explicitly allow it.
+- Customers, invoices and part payments (UPI, cash, bank, cheque), search, CSV
+  export, phone-friendly layout, optional passcode.
 
-- Add, edit and list customers, with search by name or phone.
-- Create invoices with a due date; amounts are stored as integer paise.
-- Record part or full payments; balance and status (open, partial, paid,
-  overdue) update automatically, and overpayment is rejected even when two
-  payments race each other.
-- A ranked **Call today** list: every overdue customer, scored by overdue
-  balance, how long it's been overdue, and whether they missed a promised
-  payment, with the reason for each rank shown.
-- Log a follow-up call with a promised payment date.
-- CSV export of the customer list.
+| Call today | Customer page |
+| --- | --- |
+| ![Call today](docs/call-today.png) | ![Customer](docs/customer.png) |
 
-## Tech stack and architecture
+## Stack and architecture
 
-- **Client:** TypeScript, Vite, React, React Router.
-- **Server:** TypeScript, Express 5, Mongoose, Zod for request validation.
-- One repo, `client/` and `server/` side by side. `server/src` is split into
-  `models`, `routes`, `controllers`, `services`, `validators` and
-  `middleware` — controllers only translate HTTP ↔ data; the rules that
-  matter (overpayment, deletion guards, ranking) live in `services`, so they
-  can be unit- and integration-tested without a controller in the way.
+MERN with TypeScript: React 18 + Vite + React Router on the client; Express 5,
+Mongoose and Zod on the server. No UI or chart libraries.
 
-### Data model
+`routes → controllers → services → models`. Business rules live in `services`:
+`ranking.ts`, `promise.ts`, `priorityService.ts`, `dashboardService.ts`.
 
 | Collection | Main fields | Why this shape |
 | --- | --- | --- |
 | `customers` | name, phone, area, creditLimit | Referenced by the other two |
 | `invoices` | customerId, number (unique), amount, balance, dueDate, payments[] | Embedded payments let one atomic update change balance and history together |
-| `followups` | customerId, note, promisedDate, createdAt | Grows over time, so it stays separate |
+| `followups` | customerId, note, promisedDate, promisedAmount | Grows over time, so it stays separate |
+
+Money is stored as integer paise. Overdue status and promise outcomes are
+computed when read, so they never go stale.
 
 ### API
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET, POST /api/customers` | List (optional `?search=`) and add |
-| `GET, PATCH, DELETE /api/customers/:id` | View, edit, remove (blocked if money is still owed; also removes their settled invoices and follow-ups) |
-| `GET, POST /api/invoices` | List (optional `?customerId=`) and create |
-| `DELETE /api/invoices/:id` | Remove an invoice that has no payments yet |
-| `POST /api/invoices/:id/payments` | Record a payment; rejects overpayment |
-| `GET, POST /api/customers/:id/followups` | List and log a follow-up |
-| `GET /api/priorities` | The ranked "Call today" list |
+| `GET /api/dashboard` | Totals, ageing, monthly collections |
+| `GET /api/priorities` | Ranked call list |
+| `GET, POST /api/customers`, `GET, PATCH, DELETE /api/customers/:id` | Customers (delete is blocked while money is owed) |
+| `GET, POST /api/customers/:id/followups` | Calls and promises |
+| `GET, POST /api/invoices`, `DELETE /api/invoices/:id` | Invoices (deletable only before any payment) |
+| `POST /api/invoices/:id/payments` | Record a payment; overpayment is rejected atomically |
+| `GET /api/auth/status`, `POST /api/auth/login` | Optional passcode |
 
-**Ranking rule:** overdue balance × age factor (1–30 days: 1; 31–60: 1.5; over
-60: 2), × 1.25 after a missed promise. An invoice counts as overdue from the
-day after its due date, and the promise checked is the most recently logged one.
-This is a starting heuristic, not a validated model.
+**Ranking:** overdue balance × age factor (1–30 days: 1; 31–60: 1.5; over 60:
+2), × 1.25 if the latest promise was broken. This is a starting heuristic, not a
+validated model.
 
-## Setup and run (fresh clone)
+## Run it
 
-Prerequisites: Node 20+, a running MongoDB (local `mongod` or an Atlas URI).
+Needs Node 20+ and MongoDB (local or an Atlas URI).
 
 ```bash
-# 1. Server
+# terminal 1
 cd server
-cp .env.example .env   # edit MONGODB_URI if not using the default local one
+cp .env.example .env
 npm install
-npm run seed             # optional sample data; WARNING: clears existing data first
-npm run dev              # http://localhost:4000
+npm run seed   # demo data. WARNING: clears the database first
+npm run dev    # API on :4000
 
-# 2. Client (separate terminal)
+# terminal 2
 cd client
 npm install
-npm run dev               # http://localhost:5173, proxies /api to :4000
+npm run dev    # open http://localhost:5173
 ```
 
-Open `http://localhost:5173`. The client dev server proxies `/api/*` to the
-Express server on port 4000.
+## Deploy
 
-### Production (one service)
-
-With `NODE_ENV=production` the API also serves the built client, so a single
-Node service hosts the whole app. From the repo root:
-
-```bash
-# build
-npm --prefix client ci && npm --prefix client run build
-npm --prefix server ci --include=dev && npm --prefix server run build
-# run (set MONGODB_URI first)
-NODE_ENV=production npm --prefix server start
-```
+`render.yaml` deploys the app as one service: the API also serves the built
+client. Create a MongoDB Atlas database, then set `MONGODB_URI` and
+`APP_PASSWORD` when Render asks.
 
 ## Testing
 
 ```bash
-cd server
-npm test
+cd server && npm test
 ```
 
-37 tests (Vitest + Supertest + an in-memory MongoDB) cover:
-
-- Customer CRUD, search, and the block on deleting a customer who owes money.
-- Invoice creation, duplicate invoice numbers (409), bad input (400).
-- Part payment → full payment transitions and the resulting status.
-- Overpayment rejection, including two payments sent concurrently.
-- Invoice deletion, allowed with no payments and blocked once paid.
-- The ranking heuristic's day-boundary cases (30/31/60/61 days) and the
-  missed-promise multiplier.
-- Follow-up logging, the priority list's reason text, the due-date boundary and
-  which promise counts.
-- Removal of related records when a customer is deleted, and malformed JSON.
+46 tests (Vitest, Supertest, in-memory MongoDB): overpayment including
+concurrent requests, deletion guards, credit limit, ranking boundaries, promise
+outcomes, call-list order, dashboard totals, passcode, and input validation. The
+client has no automated tests; its main flows were checked in a browser.
 
 ## Known limitations
 
-- No authentication — anyone with the URL can read and change the data.
-- The ranking formula is a starting heuristic, not a validated model.
-- A customer who paid part of a promised amount can still show a missed promise,
-  because follow-ups record a date but no amount.
-- Customers can be edited through the API but not yet from the screen.
-- The client has no automated tests; its flows were checked in a browser.
-- If deployed on a free-tier host, the first request after idling can be slow.
+- One shared passcode, not user accounts or roles.
+- The ranking formula is not validated against real collection outcomes.
+- The credit limit check can be passed by two invoices created at the same instant.
+- The dashboard totals are computed in memory; a large ledger would need
+  database aggregation.
+- Payments cannot yet be edited or reversed.
 
 ## Use of AI tools
 

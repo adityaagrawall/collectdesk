@@ -6,6 +6,8 @@ import cors from "cors";
 import { customersRouter } from "./routes/customers.js";
 import { invoicesRouter } from "./routes/invoices.js";
 import { prioritiesRouter } from "./routes/priorities.js";
+import { dashboardRouter } from "./routes/dashboard.js";
+import { authRouter, requireAuth } from "./middleware/auth.js";
 import { notFoundHandler, errorHandler } from "./middleware/errors.js";
 
 export function createApp() {
@@ -15,6 +17,9 @@ export function createApp() {
   app.use(express.json());
 
   app.get("/api/health", (_req, res) => res.json({ ok: true }));
+  app.use("/api/auth", authRouter);
+  app.use("/api", requireAuth);
+  app.use("/api/dashboard", dashboardRouter);
   app.use("/api/customers", customersRouter);
   app.use("/api/invoices", invoicesRouter);
   app.use("/api/priorities", prioritiesRouter);

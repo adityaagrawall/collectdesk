@@ -1,84 +1,89 @@
 import { Invoice } from "../models/Invoice.js";
 import { Customer } from "../models/Customer.js";
-import { rankingScore, daysOverdueOf, MS_PER_DAY } from "./ranking.js";
+import { ageFactor, daysOverdueOf, MS_PER_DAY } from "./ranking.js";
 import { latestFollowupByCustomer } from "./followupService.js";
+import { promiseStatus, type PromiseStatus } from "./promise.js";
+import { formatRupees } from "./money.js";
 
 export interface PriorityEntry {
   customerId: string;
   customerName: string;
   phone: string;
+  area: string;
   score: number;
+  level: "high" | "medium" | "low";
+  /** true while an unexpired promise means there is no need to call yet */
+  waiting: boolean;
   overdueBalance: number;
+  /** overdue balance after weighting by age, before any promise penalty */
+  ageWeighted: number;
   maxDaysOverdue: number;
   invoiceCount: number;
   missedPromise: boolean;
+  promiseStatus: PromiseStatus | null;
   promisedDate: Date | null;
+  lastContact: Date | null;
   reason: string;
 }
 
 export async function getPriorityList(): Promise<PriorityEntry[]> {
+  // an invoice is overdue only once a full day has passed since its due date
   const overdueInvoices = await Invoice.find({
     balance: { $gt: 0 },
-    // an invoice is overdue only once a full day has passed since its due date
     dueDate: { $lte: new Date(Date.now() - MS_PER_DAY) },
   }).lean();
-
   if (overdueInvoices.length === 0) return [];
 
   const customerIds = [...new Set(overdueInvoices.map((i) => i.customerId.toString()))];
-  const [customers, latestFollowups] = await Promise.all([
+  const [customers, latestFollowups, allInvoices] = await Promise.all([
     Customer.find({ _id: { $in: customerIds } }).lean(),
     latestFollowupByCustomer(customerIds),
+    Invoice.find({ customerId: { $in: customerIds } }).lean(),
   ]);
-  const customerById = new Map(customers.map((c) => [c._id.toString(), c]));
 
-  const byCustomer = new Map<
-    string,
-    { score: number; overdueBalance: number; maxDaysOverdue: number; invoiceCount: number }
-  >();
+  const entries = customers.map((customer): PriorityEntry => {
+    const id = customer._id.toString();
+    const overdue = overdueInvoices.filter((i) => i.customerId.toString() === id);
+    const payments = allInvoices.filter((i) => i.customerId.toString() === id).flatMap((i) => i.payments);
+    const followup = latestFollowups.get(id);
+    const status = followup ? promiseStatus(followup, payments) : null;
 
-  for (const invoice of overdueInvoices) {
-    const key = invoice.customerId.toString();
-    const followup = latestFollowups.get(key);
-    const missedPromise = Boolean(followup && daysOverdueOf(followup.promisedDate) > 0);
-    const score = rankingScore(invoice, missedPromise);
-    const days = daysOverdueOf(invoice.dueDate);
-    const existing = byCustomer.get(key) ?? { score: 0, overdueBalance: 0, maxDaysOverdue: 0, invoiceCount: 0 };
-    byCustomer.set(key, {
-      score: existing.score + score,
-      overdueBalance: existing.overdueBalance + invoice.balance,
-      maxDaysOverdue: Math.max(existing.maxDaysOverdue, days),
-      invoiceCount: existing.invoiceCount + 1,
-    });
-  }
+    const overdueBalance = overdue.reduce((sum, i) => sum + i.balance, 0);
+    const ageWeighted = overdue.reduce((sum, i) => sum + i.balance * ageFactor(daysOverdueOf(i.dueDate)), 0);
+    const maxDaysOverdue = Math.max(...overdue.map((i) => daysOverdueOf(i.dueDate)));
+    const missedPromise = status === "broken";
 
-  const entries: PriorityEntry[] = [];
-  for (const [customerId, agg] of byCustomer) {
-    const customer = customerById.get(customerId);
-    if (!customer) continue;
-    const followup = latestFollowups.get(customerId);
-    const missedPromise = Boolean(followup && daysOverdueOf(followup.promisedDate) > 0);
-    const reasonParts = [
-      `₹${(agg.overdueBalance / 100).toFixed(2)} overdue across ${agg.invoiceCount} invoice(s)`,
-      `up to ${agg.maxDaysOverdue} day(s) overdue`,
+    const reason = [
+      `${formatRupees(overdueBalance)} overdue on ${overdue.length} invoice(s)`,
+      `oldest ${maxDaysOverdue} day(s)`,
     ];
-    if (missedPromise && followup) {
-      reasonParts.push(`missed a promised payment due ${followup.promisedDate.toISOString().slice(0, 10)}`);
-    }
-    entries.push({
-      customerId,
+    if (followup && status === "broken") reason.push(`broke a promise for ${day(followup.promisedDate)}`);
+    if (followup && status === "pending") reason.push(`promised to pay by ${day(followup.promisedDate)}`);
+
+    return {
+      customerId: id,
       customerName: customer.name,
       phone: customer.phone,
-      score: Math.round(agg.score),
-      overdueBalance: agg.overdueBalance,
-      maxDaysOverdue: agg.maxDaysOverdue,
-      invoiceCount: agg.invoiceCount,
+      area: customer.area,
+      score: Math.round(ageWeighted * (missedPromise ? 1.25 : 1)),
+      level: missedPromise || maxDaysOverdue > 60 ? "high" : maxDaysOverdue > 30 ? "medium" : "low",
+      waiting: status === "pending",
+      overdueBalance,
+      ageWeighted: Math.round(ageWeighted),
+      maxDaysOverdue,
+      invoiceCount: overdue.length,
       missedPromise,
+      promiseStatus: status,
       promisedDate: followup?.promisedDate ?? null,
-      reason: reasonParts.join("; "),
-    });
-  }
+      lastContact: followup?.createdAt ?? null,
+      reason: reason.join("; "),
+    };
+  });
 
-  entries.sort((a, b) => b.score - a.score);
-  return entries;
+  // people to call now come first; those waiting on a promise go to the bottom
+  return entries.sort((a, b) => Number(a.waiting) - Number(b.waiting) || b.score - a.score);
+}
+
+function day(date: Date): string {
+  return date.toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
 }

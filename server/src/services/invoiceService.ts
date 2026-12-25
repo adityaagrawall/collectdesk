@@ -1,5 +1,6 @@
 import { Invoice, deriveStatus } from "../models/Invoice.js";
 import { Customer } from "../models/Customer.js";
+import { formatRupees } from "./money.js";
 import { AppError } from "../middleware/errors.js";
 import type { CreateInvoiceInput, CreatePaymentInput } from "../validators/invoice.js";
 
@@ -22,6 +23,18 @@ export async function createInvoice(input: CreateInvoiceInput) {
   const existing = await Invoice.findOne({ number: input.number });
   if (existing) throw new AppError(409, "An invoice with this number already exists");
 
+  // a credit limit of 0 means no limit has been set
+  if (customer.creditLimit > 0 && !input.allowOverLimit) {
+    const open = await Invoice.find({ customerId: customer._id, balance: { $gt: 0 } }).lean();
+    const owed = open.reduce((sum, i) => sum + i.balance, 0);
+    if (owed + input.amount > customer.creditLimit) {
+      throw new AppError(
+        409,
+        `This takes ${customer.name} over their credit limit by ${formatRupees(owed + input.amount - customer.creditLimit)}`
+      );
+    }
+  }
+
   return Invoice.create({
     customerId: input.customerId,
     number: input.number,
@@ -43,7 +56,7 @@ export async function addPayment(invoiceId: string, input: CreatePaymentInput) {
     { _id: invoiceId, balance: { $gte: input.amount } },
     {
       $inc: { balance: -input.amount },
-      $push: { payments: { amount: input.amount, paidAt } },
+      $push: { payments: { amount: input.amount, paidAt, mode: input.mode ?? "cash" } },
     },
     { new: true }
   );
@@ -52,7 +65,7 @@ export async function addPayment(invoiceId: string, input: CreatePaymentInput) {
 
   const invoice = await Invoice.findById(invoiceId).lean();
   if (!invoice) throw new AppError(404, "Invoice not found");
-  throw new AppError(400, `Payment of ${input.amount} exceeds the remaining balance of ${invoice.balance}`);
+  throw new AppError(400, `Payment of ${formatRupees(input.amount)} exceeds the remaining balance of ${formatRupees(invoice.balance)}`);
 }
 
 export async function deleteInvoice(id: string) {

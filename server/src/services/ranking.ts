@@ -2,7 +2,7 @@ import type { InvoiceDoc } from "../models/Invoice.js";
 
 export const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
-function ageFactor(daysOverdue: number): number {
+export function ageFactor(daysOverdue: number): number {
   if (daysOverdue <= 30) return 1;
   if (daysOverdue <= 60) return 1.5;
   return 2;

@@ -1,16 +1,23 @@
 import { Followup } from "../models/Followup.js";
 import { Customer } from "../models/Customer.js";
+import { Invoice } from "../models/Invoice.js";
+import { promiseStatus } from "./promise.js";
 import { AppError } from "../middleware/errors.js";
 import type { CreateFollowupInput } from "../validators/followup.js";
 
 export async function createFollowup(customerId: string, input: CreateFollowupInput) {
   const customer = await Customer.findById(customerId);
   if (!customer) throw new AppError(404, "Customer not found");
-  return Followup.create({ customerId, note: input.note, promisedDate: input.promisedDate });
+  return Followup.create({ customerId, ...input });
 }
 
 export async function listFollowupsForCustomer(customerId: string) {
-  return Followup.find({ customerId }).sort({ createdAt: -1 }).lean();
+  const [followups, invoices] = await Promise.all([
+    Followup.find({ customerId }).sort({ createdAt: -1, _id: -1 }).lean(),
+    Invoice.find({ customerId }).lean(),
+  ]);
+  const payments = invoices.flatMap((i) => i.payments);
+  return followups.map((f) => ({ ...f, status: promiseStatus(f, payments) }));
 }
 
 /** Most recent follow-up per customer, keyed by customerId string. */
