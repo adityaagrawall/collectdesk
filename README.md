@@ -82,7 +82,8 @@ npm run dev    # open http://localhost:5173
 
 `render.yaml` deploys the app as one service: the API also serves the built
 client. Create a MongoDB Atlas database, then set `MONGODB_URI` and
-`APP_PASSWORD` when Render asks.
+`APP_PASSWORD` when Render asks. The server will not start in production
+without a passcode. Render generates `TOKEN_SECRET`, which signs login tokens.
 
 ## Testing
 
@@ -90,7 +91,7 @@ client. Create a MongoDB Atlas database, then set `MONGODB_URI` and
 cd server && npm test
 ```
 
-74 tests (Vitest, Supertest, in-memory MongoDB): overpayment including
+81 tests (Vitest, Supertest, in-memory MongoDB): overpayment including
 concurrent requests, deletion guards, credit limit, ranking boundaries, promise
 outcomes, call-list order, dashboard totals, passcode, and input validation. The
 client has no automated tests; its main flows were checked in a browser.
@@ -110,6 +111,9 @@ client has no automated tests; its main flows were checked in a browser.
   (what the unit tests exercise) and again, inline, in the live call-list
   query in `services/priorityService.ts`. The two can drift apart silently
   (found via Code0, see below); should be unified to one shared calculation.
+- Failed-login counts are kept in memory and reset on restart; a visitor
+  with many addresses could still grow that list (found via Code0, fixed
+  enough to close the practical gap, see below).
 
 ## Use of AI tools
 
@@ -229,4 +233,41 @@ refactor work); left as a known limitation.
 
 ![Code0 breaking the ranking formula five ways to prove its new tests catch it](docs/code0-activity-4-ranking-tests.webp)
 
-<!-- TODO: activity 5, same format -->
+### 5. Security review of the API, and fixing what it found
+
+**Asked:** "Run a security review on the API routes, controllers, and
+middleware, and list what you find."
+
+**What it found:** its Security Reviewer sub-agent was stopped partway
+(its commands weren't recognized as read-only), so CodeZero did the review
+itself by reading the middleware, routes, controllers, deploy config and
+`npm audit`. Three real findings, by severity:
+- **High:** the server starts with no warning even if `APP_PASSWORD` is
+  unset — a deploy that loses its env var would run completely open.
+- **Medium:** failed-login counts are keyed on `req.ip`, which behind
+  Render's proxy is unreliable without `trust proxy` set, so one visitor's
+  wrong passcodes could lock out others sharing an address, or an attacker
+  could spoof an address to dodge the limit.
+- **Medium:** login tokens were signed with the passcode itself, so a
+  stolen token lets someone guess the passcode offline without ever
+  calling the API.
+
+**What I checked:** approved a plan on a separate branch
+(`code0/collectdesk-auth-hardening`) rather than main. It: (1) makes the
+server refuse to start in production without `APP_PASSWORD`; (2) uses
+Cloudflare's `CF-Connecting-IP` header to identify visitors on Render
+instead of `req.ip`; (3) signs tokens with a new `TOKEN_SECRET`, which
+Render generates itself via `render.yaml`. It then asked its own Security
+Reviewer for a second look at the result (file-reading only, to avoid the
+same block) — which caught a real gap in its own fix: someone on IPv6
+could keep switching addresses within one `/64` network and never be
+locked out. It fixed that too. I reran `cd server && npm test` myself — all
+81 tests pass (7 new security tests), and the build succeeds.
+
+**Outcome:** correct, and the most security-relevant activity — it found,
+fixed, and then caught a hole in its own fix via a second automated review,
+rather than treating one clean pass as proof of safety. Merged into `main`
+and deployed; `APP_PASSWORD` was already set on the live Render service, so
+this didn't lock anyone out.
+
+![Code0's security review and the login-hardening fixes it proposed](docs/code0-activity-5-security-review.webp)

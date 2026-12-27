@@ -13,3 +13,5 @@ services:
         sync: false
       - key: APP_PASSWORD
         sync: false
+      - key: TOKEN_SECRET
+        generateValue: true
