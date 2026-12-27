@@ -6,6 +6,9 @@ question asked every morning: **whom should I call today, and why?**
 The problem comes from my earlier product case study, Udhaar Ledger, on
 collections for small distributors.
 
+**Live demo:** https://collectdesk-oj29.onrender.com
+**Demo video:** https://drive.google.com/file/d/1dRKrKi8IarvLkgsc4aKnMJHcsR1z7-WD/view?usp=sharing
+
 ![Overview](docs/overview.png)
 
 ## What it does
