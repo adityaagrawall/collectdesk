@@ -7,7 +7,7 @@ import type { CreateCustomerInput, UpdateCustomerInput } from "../validators/cus
 
 export async function listCustomers(search?: string) {
   const filter = search
-    ? { $or: [{ name: new RegExp(escapeRegex(search), "i") }, { phone: new RegExp(escapeRegex(search), "i") }] }
+    ? { $or: [{ name: new RegExp(escapeRegex(search), "i") }, { phone: phonePattern(search) }] }
     : {};
   const customers = await Customer.find(filter).sort({ name: 1 }).lean();
   const open = await Invoice.find({ customerId: { $in: customers.map((c) => c._id) }, balance: { $gt: 0 } }).lean();
@@ -43,6 +43,13 @@ export async function deleteCustomer(id: string) {
   const customer = await Customer.findByIdAndDelete(id);
   if (!customer) throw new AppError(404, "Customer not found");
   await Promise.all([Invoice.deleteMany({ customerId: id }), Followup.deleteMany({ customerId: id })]);
+}
+
+/** Matches a phone number however it is spaced or dashed, in the search or as saved. */
+function phonePattern(search: string): RegExp {
+  // a search of only spaces or dashes is kept as typed, since an empty pattern matches everyone
+  const chars = search.replace(/[\s-]/g, "") || search;
+  return new RegExp([...chars].map(escapeRegex).join("[\\s-]*"), "i");
 }
 
 function escapeRegex(value: string): string {

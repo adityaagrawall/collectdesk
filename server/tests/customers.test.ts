@@ -49,6 +49,19 @@ describe("customers", () => {
     expect(none.body).toHaveLength(0);
   });
 
+  it("ignores spaces and dashes when searching by phone", async () => {
+    await Customer.create([
+      { name: "Spaced", phone: "98765 43210", area: "A", creditLimit: 0 },
+      { name: "Dashed", phone: "91234-56789", area: "B", creditLimit: 0 },
+    ]);
+    const names = async (search: string) =>
+      (await request(app).get("/api/customers").query({ search })).body.map((c: { name: string }) => c.name);
+
+    expect(await names("9876543210")).toEqual(["Spaced"]);
+    expect(await names("91234 567")).toEqual(["Dashed"]);
+    expect(await names("-")).toEqual(["Dashed"]);
+  });
+
   it("404s for an unknown customer id", async () => {
     const res = await request(app).get("/api/customers/64b8f5f5f5f5f5f5f5f5f5f5");
     expect(res.status).toBe(404);

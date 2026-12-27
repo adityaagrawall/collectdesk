@@ -90,7 +90,7 @@ client. Create a MongoDB Atlas database, then set `MONGODB_URI` and
 cd server && npm test
 ```
 
-46 tests (Vitest, Supertest, in-memory MongoDB): overpayment including
+48 tests (Vitest, Supertest, in-memory MongoDB): overpayment including
 concurrent requests, deletion guards, credit limit, ranking boundaries, promise
 outcomes, call-list order, dashboard totals, passcode, and input validation. The
 client has no automated tests; its main flows were checked in a browser.
@@ -165,4 +165,28 @@ did; the suite still passes in full afterward.
 
 ![Code0 verifying the delete-invoice guard and tests](docs/code0-activity-2-delete-invoice.webp)
 
-<!-- TODO: activities 3 to 5, same format -->
+### 3. Add a search box on Customers
+
+**Asked:** "Add a search box on the Customers page that filters by name or
+phone number."
+
+**What it found:** the feature already existed — search box in
+`CustomersPage.tsx` (250ms debounce), filtering via `listCustomers()` in
+`customerService.ts` (case-insensitive regex on name and phone). All 9
+customer tests passed before it changed anything. It then flagged a real
+gap: phone search matched the saved digits literally, so searching
+`9876543210` wouldn't find a number saved as `98765 43210`.
+
+**What I checked:** asked it to fix that; it added `phonePattern()` to strip
+spaces/dashes from both the stored number and the query before matching, and
+a new test with a spaced and a dashed number. Reran `cd server && npm test`
+myself — 48/48 pass, including the empty-result, partial-name and both
+phone-format cases.
+
+**Outcome:** correct, and it was honest about the edge it didn't cover:
+a number saved without its country code (`+91`) still won't match a search
+that includes one.
+
+![Code0 adding punctuation-insensitive phone search](docs/code0-activity-3-search-phone-fix.webp)
+
+<!-- TODO: activities 4 to 5, same format -->
