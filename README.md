@@ -120,7 +120,21 @@ client has no automated tests; its main flows were checked in a browser.
 
 ## Use of AI tools
 
-AI coding assistants were used to write and review much of this code.
+Claude Code was used throughout development: scaffolding the client and
+server, writing the API and services, and drafting the initial test suite
+and this README.
+
+Code0 (the `frigga` VS Code extension) was used separately, connected to
+this repository on GitHub, for five targeted activities after the app was
+working — tracing a real request path, verifying existing features rather
+than assuming they worked, adding tests via its Test Writer sub-agent, and
+running a security review. Each activity is logged below with what was
+asked, what Code0 found, and what I personally checked against the code or
+by running the app and test suite myself, rather than accepting its output
+on trust. Two activities surfaced real issues: a ranking formula that had
+drifted into two separate implementations, and a set of login-security
+gaps, one of which Code0 only caught on a second review of its own
+proposed fix.
 
 ## Code0 activities
 
