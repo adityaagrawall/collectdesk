@@ -103,6 +103,9 @@ client has no automated tests; its main flows were checked in a browser.
 - The dashboard totals are computed in memory; a large ledger would need
   database aggregation.
 - Payments cannot yet be edited or reversed.
+- No idempotency key on recording a payment: a lost response followed by a
+  client retry can record the same payment twice if the balance still covers
+  it (found via Code0, see below).
 
 ## Use of AI tools
 
@@ -110,5 +113,56 @@ AI coding assistants were used to write and review much of this code.
 
 ## Code0 activities
 
-<!-- TODO before submitting: 3 to 5 activities you actually ran. For each:
-what you asked, what Code0 found, what you checked or changed, one screenshot. -->
+### 1. Trace "record payment" from the form to the database
+
+**Asked:** "Trace what happens when a payment is recorded, from the button in
+the UI to the database write. Walk through every file and function in the
+path."
+
+**What it found:** the full chain — `CustomerDetailPage.tsx` button →
+`PaymentDialog` → `FormDialog.submit()` → `api.addPayment()` → Express
+middleware (`cors`, `requireAuth`, `validateBody(createPaymentSchema)`,
+`asyncHandler`) → `invoiceController.addPayment` →
+`invoiceService.addPayment`'s single atomic
+`Invoice.findOneAndUpdate({ _id, balance: { $gte: amount } }, { $inc, $push })`
+→ `deriveStatus()` recomputes `paid`/`overdue`/`partial`/`open` on read → the
+UI calls `reload()` to refresh customer, invoices and promises.
+
+**What I checked:** opened `invoiceService.ts` and confirmed the
+`findOneAndUpdate` filter really does gate the balance check and the
+decrement in one atomic write (so two concurrent payments can't both
+overpay), and reran `cd server && npm test` to confirm the existing
+concurrent-payment case in `invoices.test.ts` still passes.
+
+**Outcome:** correct and useful — it also surfaced something real I hadn't
+noticed: there's no idempotency key on `addPayment`, so a lost response
+followed by a client retry can record the same payment twice as long as the
+balance still covers it. Noted as a known limitation above; not fixed before
+submission.
+
+![Code0 tracing the payment-recording path](docs/code0-activity-1-payment-trace.webp)
+
+### 2. Add delete for an invoice with no payments
+
+**Asked:** "Add a DELETE endpoint for an invoice that has no payments yet:
+route, controller, service guard, and a test for it."
+
+**What it found:** the feature already existed — `DELETE /api/invoices/:id`
+(`routes/invoices.ts:12`) → `invoiceController.remove` → `invoiceService.
+deleteInvoice`'s guard (`payments: { $size: 0 }`), with tests covering
+deleting an unpaid invoice and a 409 on a paid one. It read the test file,
+ran the suite itself (11/11 passing) before claiming anything, and correctly
+flagged a real gap: deleting a non-existent invoice id wasn't tested for the
+404 case.
+
+**What I checked:** confirmed the guard really is in `invoiceService.ts` and
+that the delete button in `CustomerDetailPage.tsx` only renders when an
+invoice has zero payments — so the UI can't even offer to delete one that
+has them.
+
+**Outcome:** correct — asked it to add the missing 404 test case, which it
+did; the suite still passes in full afterward.
+
+![Code0 verifying the delete-invoice guard and tests](docs/code0-activity-2-delete-invoice.webp)
+
+<!-- TODO: activities 3 to 5, same format -->

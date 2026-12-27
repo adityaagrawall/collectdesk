@@ -127,6 +127,12 @@ describe("invoices", () => {
     expect(await Invoice.findById(id)).not.toBeNull();
   });
 
+  it("returns 404 when deleting an invoice that does not exist", async () => {
+    const res = await request(app).delete("/api/invoices/64b8f5f5f5f5f5f5f5f5f5f5");
+    expect(res.status).toBe(404);
+    expect(res.body.message).toBe("Invoice not found");
+  });
+
   it("returns 404 for an unknown invoice id", async () => {
     const res = await request(app).get("/api/invoices/64b8f5f5f5f5f5f5f5f5f5f5");
     expect(res.status).toBe(404);
