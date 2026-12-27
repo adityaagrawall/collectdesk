@@ -90,7 +90,7 @@ client. Create a MongoDB Atlas database, then set `MONGODB_URI` and
 cd server && npm test
 ```
 
-48 tests (Vitest, Supertest, in-memory MongoDB): overpayment including
+74 tests (Vitest, Supertest, in-memory MongoDB): overpayment including
 concurrent requests, deletion guards, credit limit, ranking boundaries, promise
 outcomes, call-list order, dashboard totals, passcode, and input validation. The
 client has no automated tests; its main flows were checked in a browser.
@@ -106,6 +106,10 @@ client has no automated tests; its main flows were checked in a browser.
 - No idempotency key on recording a payment: a lost response followed by a
   client retry can record the same payment twice if the balance still covers
   it (found via Code0, see below).
+- The ranking formula is implemented twice: once in `services/ranking.ts`
+  (what the unit tests exercise) and again, inline, in the live call-list
+  query in `services/priorityService.ts`. The two can drift apart silently
+  (found via Code0, see below); should be unified to one shared calculation.
 
 ## Use of AI tools
 
@@ -189,4 +193,40 @@ that includes one.
 
 ![Code0 adding punctuation-insensitive phone search](docs/code0-activity-3-search-phone-fix.webp)
 
-<!-- TODO: activities 4 to 5, same format -->
+### 4. Write ranking/promise tests and prove they catch a broken formula
+
+**Asked:** "Write a test for the ranking/promise rules using Test Writer,
+then help me confirm it actually catches a broken ranking formula."
+
+**What it did:** called out to its Test Writer sub-agent for a first draft,
+checked the draft's expected values against the real code and README before
+adding anything, then added 26 cases to a new `server/tests/rules.test.ts`.
+To actually prove the tests mean something, it broke `rankingScore()` in
+`ranking.ts` five separate ways (age cut-off, age factor, missed-promise
+penalty) and separately broke the penalty in the live call list in
+`priorityService.ts`, reran the suite after each break, confirmed specific
+tests failed, then restored the original code.
+
+**What it found:** a real structural problem, not just a passing test — the
+ranking formula is implemented twice. `rankingScore()` in `ranking.ts` is
+what `ranking.test.ts` exercises, but the live call list in
+`priorityService.ts` (lines 52 and 68) computes its own score inline and
+never calls `rankingScore()`. When it broke only the call list's penalty,
+the old 26 tests stayed green — they only cover `ranking.ts` — while the two
+formulas were already allowed to drift apart. The new tests in
+`rules.test.ts` cover both paths, so they catch it.
+
+**What I checked:** ran `cd server && npm test` myself — 74/74 pass. Then,
+per its own "try it yourself" suggestion, changed the `1.25` promise penalty
+in `priorityService.ts:68` to `1`, reran only
+`npx vitest run tests/rules.test.ts`, confirmed 2 tests failed, and changed
+it back.
+
+**Outcome:** correct, and the most useful finding of the five activities —
+it didn't just add tests, it showed the existing tests had a real blind
+spot. Not fixed before submission (unifying the two implementations is real
+refactor work); left as a known limitation.
+
+![Code0 breaking the ranking formula five ways to prove its new tests catch it](docs/code0-activity-4-ranking-tests.webp)
+
+<!-- TODO: activity 5, same format -->
